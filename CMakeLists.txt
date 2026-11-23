@@ -45,6 +45,12 @@ add_executable(baseline1_experiment experiments/baseline1_main.cc)
 target_link_libraries(baseline1_experiment PRIVATE rdma_hnsw_runtime)
 target_compile_options(baseline1_experiment PRIVATE -Wall -Wextra -Wpedantic)
 
+# Serial READ microbenchmark used to measure alpha and B_eff directly instead of
+# fitting them from two end-to-end points (docs/cross-host-rdma-plan.md P0).
+add_executable(read_latency_bench tools/read_latency_bench.cc)
+target_link_libraries(read_latency_bench PRIVATE rdma_hnsw_runtime)
+target_compile_options(read_latency_bench PRIVATE -Wall -Wextra -Wpedantic)
+
 target_link_libraries(storage_server PRIVATE rdma_hnsw_runtime)
 target_link_libraries(compute_client PRIVATE rdma_hnsw_runtime)
 
