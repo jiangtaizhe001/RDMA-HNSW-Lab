@@ -27,6 +27,8 @@ RDMA-HNSW-Lab 是一个面向动态图索引研究的 HNSW 存算分离原型。
 | 100K RDMA 前缀粒度扫描 | [prefix-rdma-100k-plan.md](docs/prefix-rdma-100k-plan.md) | [prefix-rdma-100k-report.md](docs/prefix-rdma-100k-report.md) |
 | G=32 十种索引规模的 efsearch 阈值 | [prefix-g32-efsearch-plan.md](docs/prefix-g32-efsearch-plan.md) | [prefix-g32-efsearch-report.md](docs/prefix-g32-efsearch-report.md) |
 | **真实数据、1M RDMA、重复与并发** | **[real-data-rdma-improvement-plan.md](docs/real-data-rdma-improvement-plan.md)** | **[real-data-rdma-report.md](docs/real-data-rdma-report.md)** |
+| 每次节点访问的开销归因（策略只占 4.6–5.1 % 传输操作） | [per-visit-overhead-plan.md](docs/per-visit-overhead-plan.md) | [per-visit-overhead-report.md](docs/per-visit-overhead-report.md) |
+| M=32 下的分级粒度可行性 | [m32-granularity-plan.md](docs/m32-granularity-plan.md) | [m32-granularity-report.md](docs/m32-granularity-report.md) |
 
 ### 最新一轮：真实数据、1M RDMA 与重复实验
 
