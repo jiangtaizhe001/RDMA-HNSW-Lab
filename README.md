@@ -29,8 +29,12 @@ RDMA-HNSW-Lab 是一个面向动态图索引研究的 HNSW 存算分离原型。
 | **真实数据、1M RDMA、重复与并发** | **[real-data-rdma-improvement-plan.md](docs/real-data-rdma-improvement-plan.md)** | **[real-data-rdma-report.md](docs/real-data-rdma-report.md)** |
 | 每次节点访问的开销归因（策略只占 4.6–5.1 % 传输操作） | [per-visit-overhead-plan.md](docs/per-visit-overhead-plan.md) | [per-visit-overhead-report.md](docs/per-visit-overhead-report.md) |
 | M=32 下的分级粒度可行性 | [m32-granularity-plan.md](docs/m32-granularity-plan.md) | [m32-granularity-report.md](docs/m32-granularity-report.md) |
+| M=32 十规模 efsearch 阈值（B1） | [m32-full-campaign-plan.md](docs/m32-full-campaign-plan.md)（阶段 B1） | [m32-threshold-report.md](docs/m32-threshold-report.md) |
+| **M=32 全量活动：真实数据、1M、重复、混合、并发** | **[m32-full-campaign-plan.md](docs/m32-full-campaign-plan.md)** | **[m32-full-campaign-report.md](docs/m32-full-campaign-report.md)** |
+| 延迟双峰溯源与 NUMA 绑核修复 | [m32-bimodality-repair-plan.md](docs/m32-bimodality-repair-plan.md) | [m32-full-campaign-report.md](docs/m32-full-campaign-report.md) §12 |
+| 流水线执行过程与看护记录 | — | [m32-pipeline-run-log.md](docs/m32-pipeline-run-log.md) |
 
-### 最新一轮：真实数据、1M RDMA 与重复实验
+### 真实数据、1M RDMA 与重复实验（M=16）
 
 计划 [real-data-rdma-improvement-plan.md](docs/real-data-rdma-improvement-plan.md)
 定义了四个研究问题（中间粒度是否有可重复折中、100K→1M 的 READ/字节/时延变化、动态更新收益来源、客户端扩展后的吞吐与公平性），并要求 SIFT1M/GIST1M × 100K/1M × recall 0.95/0.99 × 7 配置，每格 5 次独立重复、真实 RDMA、精确 float64 真值。
@@ -52,11 +56,35 @@ RDMA-HNSW-Lab 是一个面向动态图索引研究的 HNSW 存算分离原型。
 data/real/{sift,gist}/            子集向量、索引、精确 GT、查询划分、更新日志、检查点 GT
 out/real_data_rdma/<campaign>/    每轮命令/日志/summary/per_query + analysis/（表格与置信区间）
 out/real_data_rdma/summary_all.md 跨活动汇总（脚本生成，不手抄数字）
+out/real_data_rdma/m32_tables.md  M=32 报告全部表格的无叙述版本
+data/prefix_g32_efsearch_M32/     B1 阈值扫描的合成向量、GT 与 M=32 索引
+out/prefix_g32_efsearch_M32/      阈值扫描每轮日志 + analysis/（thresholds、curve、图）
 ```
 
-这两个目录已列入 `.gitignore`（体积与可再生产物），报告中的每个数字都可用 `scripts/` 下的脚本对它们复算。
+这些目录已列入 `.gitignore`（体积与可再生产物），报告中的每个数字都可用 `scripts/` 下的脚本对它们复算。
 
-复现入口：`scripts/run_real_data_pipeline.sh`（数据准备与静态矩阵）、`scripts/run_real_data_pipeline2.sh`（预算 top-up、混合/并发/检查点、构图种子与扩展扫描）；`scripts/analyze_real_rdma.py` 生成单个活动的 `analysis/`，`scripts/summarize_real_rdma_campaigns.py` 生成跨活动汇总。两个流水线都是标记驱动、可中断续跑的。
+复现入口：`scripts/run_real_data_pipeline.sh`（数据准备与静态矩阵）、`scripts/run_real_data_pipeline2.sh`（预算 top-up、混合/并发/检查点、构图种子与扩展扫描）；`scripts/analyze_real_rdma.py` 生成单个活动的 `analysis/`，`scripts/summarize_real_rdma_campaigns.py` 生成跨活动汇总。两个流水线都是标记驱动、可中断续跑的。M=32 全量活动与绑核修复的入口见下一节。
+
+### 最新一轮：M=32 全量活动与 NUMA 绑核修复
+
+计划 [m32-full-campaign-plan.md](docs/m32-full-campaign-plan.md) 把同一条证据链在 M=32 上重做一遍：B1 十规模阈值 → B2 质量预算校准 → C 静态矩阵（SIFT/GIST × 100K/1M × recall 0.95/0.99 × 7 配置，每格 5 次独立重复）→ D 粒度阶梯 → E 混合 workload 与检查点质量 → F 1/2/4/8 客户端并发 → G 构图种子。全程严格串行（全局 `flock`）、每步幂等可续跑、失败即停，**任何步骤都不设墙钟上限**，但每轮计时窗口必须 ≥60 s（`--min-seconds 60 --window-margin 1.15`）。
+
+阈值报告 [m32-threshold-report.md](docs/m32-threshold-report.md) 用 215 个测量点在 N=1K…1M 上重扫 efsearch 阈值，实测 5.21 h。M=32 的预算比 M=16 小得多（1M、R@0.95：2918 对 12726，比值 0.23），而 L0 容量升到 64，因此 G=32 从 M=16 的“容量等价”变成真正可比较的中间粒度。
+
+报告 [m32-full-campaign-report.md](docs/m32-full-campaign-report.md) 的结论摘要：
+
+- **B1（固定读取）在低命中率格稳定快于 B3（长度缓存）**：cache 1000 时 SIFT 100K/0.95 为 0.978 [0.970, 0.987]、SIFT 1M/0.95 为 0.977 [0.972, 0.981]、GIST 100K/0.99 为 0.976 [0.973, 0.992]。原因不是字节，而是 B3 每次未命中要读两次（头 + 尾）。
+- **中间粒度第一次追平 B1**：SIFT 100K/0.95/c1000 的 G32 为 0.985 [0.979, 0.994]、G48 为 0.975 [0.964, 0.997]，READ/query 从 64.08 降到 44.77 / 38.48，代价是请求字节 3,858 → 5,231 / 6,691 B。
+- **高缓存覆盖率下效应消失**：cache 100000 时 B3 的 READ/query 已等于 B1，G32/G48 的配对区间含 1；有没有收益由缓存覆盖率决定，不由缓存条数决定。
+- **G64 复现了读次数但不是逐位等价**：20 个含 B1/G64 的格中 20/20 的 `read_ops` 相同，只有 13/20 的 `requested_bytes` 相同。
+- **B2（依赖读取）在缓存能命中时稳定更慢**，读次数总是翻倍；0.99 档在修好双峰后普遍检出负方向（如 SIFT 100K/0.99/c1000 的 G32 为 0.986、G48 为 0.981）。
+- **混合与并发符合预期**：100 次更新/轮时端到端由更新支配（100K 252–258 QPS、1M 21.5–22.6 QPS），但查询路径本身没有变慢；8 客户端相对 1 客户端的聚合吞吐为 6.52–6.91×（100K）、5.87–6.06×（1M），Jain 最低 0.9945。
+
+**预注册门禁仍未全部通过**：H1（跨配置的传输计数逐项一致）不成立、H2（请求字节一致）只部分成立，因此静态数字只作描述性使用；跨机（两机 RDMA）未做。偏差与降级在报告 §11 逐条登记。
+
+原活动有 12 个格出现延迟双峰。诊断脚本 `scripts/probe_m32_bimodality.py` 用 2×2 的服务端/客户端放置矩阵证明成因是 CPU/NUMA 放置，而不是数据或调频（所有运行的采样频率都在 1,116–1,163 MHz，READ/query 与请求字节逐位相同）：两端都在网卡本地节点是 3,601 µs，只有客户端跨 socket 就升到 4,232 µs（+17.5 %），都不绑定时在 3,742–4,270 µs 之间随机落点。修复计划 [m32-bimodality-repair-plan.md](docs/m32-bimodality-repair-plan.md) 给 harness 加了 `--pin-cpus`，把服务端与客户端一起固定到 `mlx5_0` 的 `local_cpulist`（`0-17,36-53`）；`scripts/run_m32_pinned_repair.sh` 重跑 10 个活动、413 轮、24.4 h、0 失败，`state_split.csv` 全部为空，报告里这 12 格已用标 `†` 的 pinned 数据替换。
+
+M=32 的复现入口：`scripts/run_prefix_threshold_m32.py`（B1 阈值扫描）、`scripts/analyze_prefix_threshold_m32.py` 与 `scripts/plot_threshold_m32.py`（阈值表与图）、`scripts/merge_m32_calibration.py`（预算合并）、`scripts/run_m32_pipeline.sh`（A→G 全流程）、`scripts/run_m32_pinned_repair.sh`（绑核重跑）、`scripts/summarize_m32_campaigns.py`（报告与 `out/real_data_rdma/m32_tables.md` 的唯一生成器）。
 
 ## 项目组成
 
@@ -65,6 +93,7 @@ include/rdma_hnsw/       公开 C++ 头文件
 src/                     库实现和命令行程序
 tests/                   单元测试
 example/                 独立 API 使用示例
+scripts/                 实验流水线、分析与绘图脚本（复现入口）
 docs/                    实验计划与报告（plan / report 成对）及部署说明
 third_party/hnswlib/     vendored hnswlib 头文件
 ```
