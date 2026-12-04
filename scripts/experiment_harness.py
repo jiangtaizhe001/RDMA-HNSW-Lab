@@ -122,9 +122,10 @@ class RunSpec:
     update_hot_size: int = 0
     ef_construction: int = 200
     identity: dict = field(default_factory=dict)
+    cpus: list[int] | None = None
 
     def key(self) -> dict:
-        return {
+        key = {
             "label": self.label, "strategy": self.strategy,
             "prefix_granularity": self.prefix_granularity,
             "ef_search": self.ef_search, "cache_capacity": self.cache_capacity,
@@ -135,6 +136,10 @@ class RunSpec:
             "update_hot_size": self.update_hot_size,
             "transport": self.transport, "identity": self.identity,
         }
+        if self.cpus:
+            # Only pinned runs carry this field, so historical keys stay identical.
+            key["cpus"] = sorted(self.cpus)
+        return key
 
 
 def build_command(spec: RunSpec, per_query: Path, summary: Path,
@@ -174,7 +179,8 @@ class Server:
 
     def __init__(self, index: Path, log: Path, *, port: int = 18515,
                  bind: str = "127.0.0.1", ib_device: str = "mlx5_0",
-                 ib_port: int = 1, ready_timeout: float = 600.0):
+                 ib_port: int = 1, ready_timeout: float = 600.0,
+                 cpus: list[int] | None = None):
         self.index = Path(index)
         self.log = Path(log)
         self.port = port
@@ -182,9 +188,11 @@ class Server:
         self.ib_device = ib_device
         self.ib_port = ib_port
         self.ready_timeout = ready_timeout
+        self.cpus = list(cpus) if cpus else None
         self.process: subprocess.Popen | None = None
         self.started_at = 0.0
         self.ready_seconds = 0.0
+        self.affinity: list[int] = []
 
     def __enter__(self) -> "Server":
         self.log.parent.mkdir(parents=True, exist_ok=True)
@@ -198,6 +206,12 @@ class Server:
              "--ib-device", self.ib_device, "--ib-port", str(self.ib_port)],
             stdout=handle, stderr=subprocess.STDOUT)
         self.handle = handle
+        if self.cpus:
+            os.sched_setaffinity(self.process.pid, self.cpus)
+            self.affinity = sorted(os.sched_getaffinity(self.process.pid))
+            if self.affinity != sorted(self.cpus):
+                self.process.terminate()
+                raise RuntimeError(f"server affinity {self.affinity} != requested {sorted(self.cpus)}")
         while time.monotonic() - started < self.ready_timeout:
             if self.log.exists() and "RDMA server listening" in \
                     self.log.read_text(errors="replace"):
@@ -285,13 +299,16 @@ def run_driver(spec: RunSpec, *, expected_queries: int | None = None,
     (out / "command.json").write_text(json.dumps(command, indent=2) + "\n")
     started_at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     started = time.monotonic()
+    pin = (lambda: os.sched_setaffinity(0, spec.cpus)) if spec.cpus else None
     with (out / "stdout.log").open("w") as stdout, (out / "stderr.log").open("w") as stderr:
         completed = subprocess.run(command, stdout=stdout, stderr=stderr,
-                                   timeout=timeout)
+                                   timeout=timeout, preexec_fn=pin)
     elapsed = time.monotonic() - started
     meta = {"command": command, "exit_code": completed.returncode,
             "started_at": started_at, "elapsed_seconds": round(elapsed, 3),
             "key": key}
+    if spec.cpus:
+        meta["cpus"] = sorted(spec.cpus)
     (out / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
     if completed.returncode != 0:
         raise RuntimeError(f"driver failed ({completed.returncode}) for {spec.label}; "

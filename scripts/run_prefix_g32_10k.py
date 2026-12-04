@@ -52,6 +52,11 @@ def heartbeat(campaign, parent):
 
 
 class Batch:
+    M = 16
+    GRANULARITY = 32
+    TIMEOUT_FACTOR = 3
+    ALLOW_FALLBACKS = False
+
     def __init__(self, campaign):
         self.campaign = campaign
         self.size = 10000
@@ -145,7 +150,8 @@ class Batch:
             for name, sha in complete["outputs"].items():
                 if digest(directory / name) != sha:
                     raise ValueError("output hash mismatch")
-            row = validate(directory / "summary.csv", directory / "per_query.csv", self.size, ef, count)
+            row = validate(directory / "summary.csv", directory / "per_query.csv", self.size, ef, count,
+                           M=self.M, granularity=self.GRANULARITY, allow_fallbacks=self.ALLOW_FALLBACKS)
             task = json.loads((directory / "task.json").read_text())
             task["purposes"] = sorted(set(task["purposes"] + [purpose]))
             publish(directory / "task.json", task)
@@ -158,7 +164,8 @@ class Batch:
             attempt = attempts / f"attempt_{time.time_ns()}"
             attempt.mkdir()
             prediction = self.rate * ef * count * 1.5 if self.rate else None
-            timeout = max(3600, 3 * (prediction or 0))
+            timeout = (max(3600, self.TIMEOUT_FACTOR * (prediction or 0))
+                       if self.TIMEOUT_FACTOR else None)
             timestamp = datetime.now().astimezone()
             estimate = dict(estimated_at=timestamp.isoformat(), estimated_remaining_seconds=prediction,
                     estimated_finish_at=(timestamp + timedelta(seconds=prediction)).isoformat() if prediction else None,
@@ -173,9 +180,9 @@ class Batch:
                 publish(self.campaign / "initial_prediction.json", estimate)
             command = [str(ROOT / "build/baseline1_experiment"), "--transport", "mmap", "--index", str(paths[0]),
                     "--queries", str(paths[1]), "--gt", str(paths[2]), "--read-strategy", "prefix",
-                    "--prefix-granularity", "32", "--ef-search", str(ef), "--k", "10", "--cache-capacity", "100000",
+                    "--prefix-granularity", str(self.GRANULARITY), "--ef-search", str(ef), "--k", "10", "--cache-capacity", "100000",
                     "--warmup", "0", "--ef-construction", "200", "--seed", "42", "--dataset", "synthetic",
-                    "--workload", "query", "--label", f"n{self.size}_g32_ef{ef}_r0", "--out", str(attempt / "per_query.csv"),
+                    "--workload", "query", "--label", f"n{self.size}_g{self.GRANULARITY}_ef{ef}_r0", "--out", str(attempt / "per_query.csv"),
                     "--summary-out", str(attempt / "summary.csv")]
             publish(directory / "task.json", dict(key=key, purposes=[purpose], command=command,
                     timeout_seconds=timeout, **estimate))
@@ -194,7 +201,8 @@ class Batch:
             publish(directory / "exit.json", dict(exit_code=code, elapsed_seconds=elapsed, finished_at=now()))
             if code:
                 raise RuntimeError(f"client exited {code}")
-            row = validate(attempt / "summary.csv", attempt / "per_query.csv", self.size, ef, count)
+            row = validate(attempt / "summary.csv", attempt / "per_query.csv", self.size, ef, count,
+                           M=self.M, granularity=self.GRANULARITY, allow_fallbacks=self.ALLOW_FALLBACKS)
             for path in paths:
                 if digest(path) != self.inputs[path.name]:
                     raise ValueError("input changed during run")

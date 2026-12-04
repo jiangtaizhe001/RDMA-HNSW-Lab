@@ -58,26 +58,28 @@ def read_csv(path):
     return rows
 
 
-def validate(summary, per_query, size, ef, count):
+def validate(summary, per_query, size, ef, count, M=16, granularity=32, allow_fallbacks=False):
     rows = read_csv(summary)
     samples = read_csv(per_query)
     if len(rows) != 1 or len(samples) != count:
         raise ValueError("summary/per-query row count mismatch")
     row = rows[0]
     expected = dict(strategy="quantized_prefix", transport="mmap", dim="128",
-                    node_count_start=str(size), node_count_end=str(size), M="16",
+                    node_count_start=str(size), node_count_end=str(size), M=str(M),
                     ef_search=str(ef), k="10", queries=str(count), updates="0",
-                    cache_capacity="100000", prefix_granularity="32",
+                    cache_capacity="100000", prefix_granularity=str(granularity),
                     ef_construction="200", dataset="synthetic")
     for field, value in expected.items():
         if row[field] != value:
             raise ValueError(f"{field}: {row[field]} != {value}")
     for record in [row, *samples]:
         number = lambda field: int(record[field])
-        for field in ("failed_reads", "fallbacks", "prefix_failures", "tail_failures",
+        for field in ("failed_reads", "prefix_failures", "tail_failures",
                       "malformed_degrees", "transport_write_ops"):
             if number(field):
                 raise ValueError(f"unexpected {field}")
+        if not allow_fallbacks and number("fallbacks"):
+            raise ValueError("unexpected fallbacks")
         if (number("prefix_reads") != number("layer_reads") or
                 number("read_ops") != number("prefix_reads") + number("fallbacks") or
                 number("requested_bytes") != number("useful_bytes") + number("wasted_bytes")):

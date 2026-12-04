@@ -32,6 +32,8 @@ COARSE = (*COARSE, 131072, 262144, 524288)
 
 
 class MediumBatch(Batch):
+    DATA_ROOT = ROOT / "data/prefix_g32_efsearch_v2"
+
     def __init__(self, campaign, sizes=SIZES, build_seed=42, reference=None):
         super().__init__(campaign)
         self.sizes = tuple(sizes)
@@ -43,7 +45,7 @@ class MediumBatch(Batch):
             if marker["exit_code"] != 0 or digest(reference / "manifest.json") != marker["manifest_sha256"]:
                 raise ValueError("invalid reference analysis")
             self.reference_manifest = json.loads((reference / "manifest.json").read_text())
-        self.source = ROOT / "data/prefix_g32_efsearch_v2" / campaign.name
+        self.source = self.DATA_ROOT / campaign.name
         self.status.update(scope=list(self.sizes), targets={f"n{size}/recall{target}": {"state": "pending"}
                            for size in WIDTHS for target in ("095", "099")})
         self.all_points = {size: {} for size in self.sizes}
@@ -90,8 +92,8 @@ class MediumBatch(Batch):
                  "build/dump_vectors", "build/hnsw_build", "build/baseline1_experiment")
         self.identity = dict(protocol_version="g32_threshold_midpoint_v2", search_semantics="prototype_expansion_budget",
                 semantics="prototype_expansion_budget", scope=list(self.sizes), stopping_widths={str(key): value for key, value in WIDTHS.items()},
-                G=32, k=10, queries=1000, transport="mmap", cache_capacity=100000, warmup=0,
-                base_seed=42, query_seed=45, build_seed=self.build_seed, M=16, ef_construction=200,
+                G=self.GRANULARITY, k=10, queries=1000, transport="mmap", cache_capacity=100000, warmup=0,
+                base_seed=42, query_seed=45, build_seed=self.build_seed, M=self.M, ef_construction=200,
                 experiment_kind="build_seed_comparison" if self.reference else "threshold_scan",
                 reference_analysis=dict(path=str(self.reference), sha256=digest(self.reference / "manifest.json")) if self.reference else None,
                 source_provenance=dict(path=str(SOURCE / "prepared.json"), sha256=digest(SOURCE / "prepared.json")),
@@ -156,7 +158,7 @@ class MediumBatch(Batch):
                 if size != 1000000:
                     write_fvecs(self.source / f"base{size}.fvecs", base[:size])
                 command = [str(ROOT / "build/hnsw_build"), "--input", str(self.source / f"base{size}.fvecs"),
-                           "--dim", "128", "--M", "16", "--ef-construction", "200", "--seed", str(self.build_seed),
+                           "--dim", "128", "--M", str(self.M), "--ef-construction", "200", "--seed", str(self.build_seed),
                            "--output", str(self.source / f"index{size}.bin")]
                 with (self.campaign / f"build{size}.log").open("a") as stream:
                     stream.write(json.dumps(command) + "\n")
@@ -393,7 +395,9 @@ class MediumBatch(Batch):
                 for name, sha in complete["outputs"].items():
                     if digest(path / name) != sha:
                         raise ValueError("reference point output changed")
-                old = validate(path / "summary.csv", path / "per_query.csv", size, ef, 1000)
+                old = validate(path / "summary.csv", path / "per_query.csv", size, ef, 1000,
+                               M=self.M, granularity=self.GRANULARITY,
+                               allow_fallbacks=self.ALLOW_FALLBACKS)
                 new_recall = self.all_points[size][ef] / 10000
                 points.append(dict(N=size, ef=ef, reference_seed=42, build_seed=self.build_seed,
                     reference_recall=float(old["recall"]), recall=new_recall,

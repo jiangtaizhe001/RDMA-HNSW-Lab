@@ -53,6 +53,35 @@ from experiment_harness import (BUILD, ROOT, RunSpec, Server, binary_identity,
 from compute_gt import read_fvecs
 
 
+def parse_cpu_list(text: str) -> list[int]:
+    """Parse a Linux CPU list such as ``0-17,36-53``."""
+    cpus: list[int] = []
+    for token in str(text).strip().strip("\n").split(","):
+        token = token.strip()
+        if not token:
+            continue
+        if "-" in token:
+            low, high = token.split("-", 1)
+            cpus.extend(range(int(low), int(high) + 1))
+        else:
+            cpus.append(int(token))
+    if not cpus:
+        raise SystemExit(f"empty CPU list: {text!r}")
+    return cpus
+
+
+def resolve_pinned_cpus(spec: str, ib_device: str) -> list[int] | None:
+    """``off`` disables pinning; ``auto`` reads the HCA-local CPU list."""
+    if spec in ("", "off", "none"):
+        return None
+    if spec != "auto":
+        return parse_cpu_list(spec)
+    path = Path(f"/sys/class/infiniband/{ib_device}/device/local_cpulist")
+    if not path.exists():
+        raise SystemExit(f"cannot resolve --pin-cpus auto: {path} missing")
+    return parse_cpu_list(path.read_text())
+
+
 def cycle_queries(source: Path, count: int, out: Path, spec: dict) -> Path:
     """Write ``count`` queries by repeating ``source``; record the repetition."""
     if out.exists():
@@ -116,6 +145,7 @@ class Campaign:
                        "pending": []}
         self.configs = [token.strip() for token in args.configs.split(",") if token.strip()]
         self.budgets = self.load_budgets()
+        self.cpus = resolve_pinned_cpus(getattr(args, "pin_cpus", "off"), args.ib_device)
         self.identity = dict(
             binaries=binary_identity(),
             inputs=input_identity({"index": args.index,
@@ -132,12 +162,16 @@ class Campaign:
             transport=args.transport, reps=args.reps,
             clients=[int(token) for token in str(args.clients).split(",")
                      if token.strip()])
+        if self.cpus:
+            self.identity["cpus"] = self.cpus
         publish(self.root / "manifest.json",
                 {"identity": self.identity, "machine": machine_facts(),
                  "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                  "argv": __import__("sys").argv,
+                 "pinned_cpus": self.cpus,
                  "protocol": {"windows": ["cold", "warmup", "timed"],
                               "server_restart_per_run": True,
+                              "server_and_client_same_cpu_set": bool(self.cpus),
                               "timing_queries": "fixed split repeated cyclically"}})
 
     def load_budgets(self) -> dict:
@@ -180,10 +214,10 @@ class Campaign:
                        workload=workload, update_op=update_op,
                        update_ratio=update_ratio, updates=updates,
                        updates_count=updates_count,
-                       identity=self.identity)
+                       identity=self.identity, cpus=self.cpus)
 
     def run_server(self, index: Path, log: Path):
-        return Server(index, log, port=self.args.port,
+        return Server(index, log, port=self.args.port, cpus=self.cpus,
                       ib_device=self.args.ib_device, ib_port=self.args.ib_port)
 
     @property
@@ -620,6 +654,9 @@ def main(argv) -> int:
                         help="absolute per-run watchdog; a hung driver is killed "
                              "and recorded as a failed run instead of stalling "
                              "the pipeline (0 disables)")
+    parser.add_argument("--pin-cpus", default="off",
+                        help="pin server and client to a CPU list: off (default), "
+                             "auto (HCA-local CPUs), or e.g. 0-17,36-53")
     args = parser.parse_args(argv)
 
     campaign = Campaign(args)
